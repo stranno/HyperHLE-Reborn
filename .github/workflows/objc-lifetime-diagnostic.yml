@@ -73,9 +73,14 @@ jobs:
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
           rustup target add aarch64-linux-android
+      # SDL2's build script copies libSDL2.so outside Cargo's tracked
+      # artifacts. A restored target cache can skip that script even when
+      # Gradle's required shared library is missing. Keep only Cargo's
+      # downloaded dependencies and tools, and rebuild native outputs.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: legacy-android-arm64
+          key: legacy-android-arm64-downloads-v1
+          cache-targets: false
       - name: Install cargo-ndk
         run: cargo install cargo-ndk --version 3.5.4 --locked
       - name: Test GSM WAV decoder on host
