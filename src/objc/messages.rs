@@ -810,6 +810,11 @@ fn objc_msgSend_inner(
                 };
 
                 if count <= PER_PAIR_LOG_LIMIT {
+                    env.objc.trace_object_lifetime(
+                        receiver, &env.mem, "missing-selector",
+                        format_args!("selector={} thread={} lr=0x{:08x}",
+                            sel_str, env.current_thread, env.cpu.regs()[14]),
+                    );
                     log!(
                         "Warning: {} {:?} ({}class \"{}\", {:?}){} does not respond to selector \"{}\"! Returning 0.{}",
                         if is_metaclass { "Class" } else { "Object" },

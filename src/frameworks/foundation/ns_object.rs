@@ -498,11 +498,19 @@ pub const CLASSES: ClassExports = objc_classes! {
 
 - (id)retain {
     log_dbg!("[{:?} retain]", this);
+    env.objc.trace_object_lifetime(
+        this, &env.mem, "retain",
+        format_args!("thread={} lr=0x{:08x}", env.current_thread, env.cpu.regs()[14]),
+    );
     env.objc.increment_refcount(this);
     this
 }
 - (())release {
     log_dbg!("[{:?} release]", this);
+    env.objc.trace_object_lifetime(
+        this, &env.mem, "release",
+        format_args!("thread={} lr=0x{:08x}", env.current_thread, env.cpu.regs()[14]),
+    );
     if env.objc.decrement_refcount(this) {
         () = msg![env; this dealloc];
     }

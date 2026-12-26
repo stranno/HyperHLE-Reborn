@@ -70,6 +70,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())addObject:(id)obj {
+    env.objc.trace_object_lifetime(
+        obj, &env.mem, "autorelease-add",
+        format_args!("pool={:?} thread={} lr=0x{:08x}", this, env.current_thread, env.cpu.regs()[14]),
+    );
     env.objc.borrow_mut::<NSAutoreleasePoolHostObject>(this).objects.push(obj);
 }
 
@@ -138,6 +142,10 @@ pub const CLASSES: ClassExports = objc_classes! {
         let pool = *stack.last().unwrap();
         let host = env.objc.borrow_mut::<NSAutoreleasePoolHostObject>(pool);
         if let Some(object) = host.objects.pop() {
+            env.objc.trace_object_lifetime(
+                object, &env.mem, "autorelease-drain",
+                format_args!("pool={:?} thread={}", pool, thread),
+            );
             release(env, object);
             continue;
         }

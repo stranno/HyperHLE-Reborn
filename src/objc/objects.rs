@@ -152,6 +152,45 @@ impl super::ObjC {
         mem.read(object).isa
     }
 
+    /// Optional, class-filtered lifetime diagnostics. No ownership changes.
+    /// Use a comma-separated class list (or "*") in TOUCHHLE_TRACE_OBJC_CLASSES.
+    pub(crate) fn trace_object_lifetime(
+        &self,
+        object: id,
+        mem: &Mem,
+        event: &str,
+        detail: std::fmt::Arguments<'_>,
+    ) {
+        static FILTERS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        let filters = FILTERS.get_or_init(|| {
+            std::env::var("TOUCHHLE_TRACE_OBJC_CLASSES")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .collect()
+        });
+        if filters.is_empty() || object == nil {
+            return;
+        }
+        let Some(entry) = self.objects.get(&object) else {
+            return;
+        };
+        let name = self.get_class_name(Self::read_isa(object, mem));
+        if !filters.iter().any(|pattern| pattern == "*" || pattern == name) {
+            return;
+        }
+        log!(
+            "OBJC-LIFETIME event={} ptr={:?} class={} rc={:?} {}",
+            event,
+            object,
+            name,
+            entry.refcount.map(NonZeroU32::get),
+            detail
+        );
+    }
+
     fn alloc_object_inner(
         &mut self,
         isa: Class,
@@ -176,6 +215,7 @@ impl super::ObjC {
                 refcount,
             },
         );
+        self.trace_object_lifetime(ptr, mem, "alloc", format_args!("size={}", instance_size));
         ptr
     }
 
@@ -470,6 +510,7 @@ impl super::ObjC {
         // subsequent `objc_loadWeakRetained` calls correctly observe
         // `nil`. This must happen before we drop the host object,
         // because the writeback uses guest memory only.
+        self.trace_object_lifetime(object, mem, "free", format_args!(""));
         self.zero_weak_references_for(object, mem);
 
         if let Some(entry) = self.objects.remove(&object) {
