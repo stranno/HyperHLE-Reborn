@@ -1141,6 +1141,46 @@ pub const CLASSES: ClassExports = objc_classes! {
     let subviews: id = if msg![env; coder containsValueForKey:key_subviews] { msg![env; coder decodeObjectForKey:key_subviews] } else { nil };
     let subview_count: NSUInteger = if subviews != nil { msg![env; subviews count] } else { 0 };
 
+    // Compatibility option for old fullscreen NIBs that retain a 20-point
+    // status-bar inset even though the app requests a hidden status bar.
+    // Keep portrait UIKit coordinates; the existing compositor handles
+    // interface rotation. Apply before a CAEAGLLayer allocates its buffer.
+    if crate::env_flag_cached!("TOUCHHLE_EXPAND_LEGACY_FULLSCREEN_NIB")
+        && (has_bounds || has_frame)
+        && env.framework_state.uikit.ui_application.status_bar_hidden
+    {
+        let screen: id = msg_class![env; UIScreen mainScreen];
+        let screen_bounds: CGRect = msg![env; screen bounds];
+        let view_class: Class = msg![env; this class];
+        let plain_view = env.objc.get_class_name(view_class) == "UIView";
+        let layer_class: Class = msg![env; view_class layerClass];
+        let eagl_class = env.objc.get_known_class("CAEAGLLayer", &mut env.mem);
+        let eagl_view = env.objc.class_is_subclass_of(layer_class, eagl_class);
+        let near = |a: CGFloat, b: CGFloat| (a - b).abs() < 0.01;
+        if (plain_view || eagl_view)
+            && near(screen_bounds.origin.x, 0.0)
+            && near(screen_bounds.origin.y, 0.0)
+            && near(screen_bounds.size.width, 320.0)
+            && near(screen_bounds.size.height, 480.0)
+            && near(bounds.origin.x, 0.0)
+            && near(bounds.origin.y, 0.0)
+            && near(bounds.size.width, screen_bounds.size.width)
+            && near(bounds.size.height, screen_bounds.size.height - 20.0)
+            && near(center.x, bounds.size.width / 2.0)
+            && near(center.y, bounds.size.height / 2.0)
+        {
+            log!(
+                "FULLSCREEN-NIB expanding {:?} from {:?} to {:?}",
+                this, bounds, screen_bounds
+            );
+            bounds = screen_bounds;
+            center = CGPoint {
+                x: screen_bounds.size.width / 2.0,
+                y: screen_bounds.size.height / 2.0,
+            };
+        }
+    }
+
     if !has_bounds && !has_frame {
         let screen: id = msg_class![env; UIScreen mainScreen];
         let screen_bounds: CGRect = msg![env; screen bounds];
