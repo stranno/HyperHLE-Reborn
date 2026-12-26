@@ -7,6 +7,7 @@
 
 use super::{send_actions, UIControlEventEditingChanged};
 use crate::dyld::{ConstantExports, HostConstant};
+use crate::frameworks::core_graphics::cg_affine_transform::CGAffineTransform;
 use crate::frameworks::core_graphics::{CGPoint, CGRect, CGSize};
 use crate::frameworks::foundation::ns_string::get_static_str;
 use crate::frameworks::foundation::{ns_string, NSInteger, NSRange, NSUInteger};
@@ -137,6 +138,25 @@ fn layout_text_label(env: &mut Environment, text_field: id) {
     }
 }
 
+// Opt-in geometry diagnostics, independent of the app being run.
+fn trace_text_field(env: &mut Environment, field: id, operation: &str) {
+    if !crate::env_flag_cached!("TOUCHHLE_TRACE_TEXT_FIELD") {
+        return;
+    }
+    let frame: CGRect = msg![env; field frame];
+    let bounds: CGRect = msg![env; field bounds];
+    let center: CGPoint = msg![env; field center];
+    let transform: CGAffineTransform = msg![env; field transform];
+    let enabled: bool = msg![env; field isEnabled];
+    let interaction: bool = msg![env; field isUserInteractionEnabled];
+    let hidden: bool = msg![env; field isHidden];
+    let style: UITextBorderStyle = msg![env; field borderStyle];
+    log!(
+        "TEXT-FIELD {:?} {} frame={:?} bounds={:?} center={:?} transform={:?} enabled={} interaction={} hidden={} border={}",
+        field, operation, frame, bounds, center, transform, enabled, interaction, hidden, style
+    );
+}
+
 pub const CLASSES: ClassExports = objc_classes! {
 
 (env, this, _cmd);
@@ -152,8 +172,10 @@ pub const CLASSES: ClassExports = objc_classes! {
 - (id)initWithFrame:(CGRect)frame {
     let this: id = msg_super![env; this initWithFrame:frame];
 
-    let _: () = msg![env; this setOpaque:true];
-    let bg_color: id = msg_class![env; UIColor whiteColor];
+    // A programmatically created, borderless text field has no implicit
+    // white rectangle. Leave explicit backgrounds set by the guest intact.
+    let _: () = msg![env; this setOpaque:false];
+    let bg_color: id = msg_class![env; UIColor clearColor];
     let _: () = msg![env; this setBackgroundColor:bg_color];
 
     let text_label: id = msg_class![env; UILabel new];
@@ -175,6 +197,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     env.objc.borrow_mut::<UITextFieldHostObject>(this).text_label = text_label;
     let _: () = msg![env; this addSubview:text_label];
     layout_text_label(env, this);
+    trace_text_field(env, this, "initWithFrame:");
 
     this
 }
@@ -224,6 +247,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     }
 
     layout_text_label(env, this);
+    trace_text_field(env, this, "initWithCoder:");
     this
 }
 
@@ -252,13 +276,53 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (())setFrame:(CGRect)frame {
+    if crate::env_flag_cached!("TOUCHHLE_TRACE_TEXT_FIELD") {
+        log!("TEXT-FIELD {:?} setFrame: requested={:?}", this, frame);
+    }
     () = msg_super![env; this setFrame:frame];
     layout_text_label(env, this);
+    trace_text_field(env, this, "setFrame:");
 }
 
 - (())setBounds:(CGRect)bounds {
     () = msg_super![env; this setBounds:bounds];
     layout_text_label(env, this);
+    trace_text_field(env, this, "setBounds:");
+}
+
+- (())setTransform:(CGAffineTransform)transform {
+    () = msg_super![env; this setTransform:transform];
+    trace_text_field(env, this, "setTransform:");
+}
+
+- (())setEnabled:(bool)enabled {
+    () = msg_super![env; this setEnabled:enabled];
+    if crate::env_flag_cached!("TOUCHHLE_TRACE_TEXT_FIELD") {
+        log!("TEXT-FIELD {:?} setEnabled: {}", this, enabled);
+    }
+}
+
+- (())setUserInteractionEnabled:(bool)enabled {
+    () = msg_super![env; this setUserInteractionEnabled:enabled];
+    if crate::env_flag_cached!("TOUCHHLE_TRACE_TEXT_FIELD") {
+        log!("TEXT-FIELD {:?} setUserInteractionEnabled: {}", this, enabled);
+    }
+}
+
+- (id)hitTest:(CGPoint)point withEvent:(id)event {
+    let hit: id = msg_super![env; this hitTest:point withEvent:event];
+    if hit != nil {
+        let enabled: bool = msg![env; this isEnabled];
+        if crate::env_flag_cached!("TOUCHHLE_TRACE_TEXT_FIELD") {
+            log!("TEXT-FIELD {:?} hitTest point={:?} hit={:?} enabled={}", this, point, hit, enabled);
+        }
+        // Diagnostic compatibility option: permit input behind a disabled
+        // text field used as a display-only overlay. No change by default.
+        if !enabled && crate::env_flag_cached!("TOUCHHLE_PASSTHROUGH_DISABLED_TEXT_FIELDS") {
+            return nil;
+        }
+    }
+    hit
 }
 
 - (id)text {
