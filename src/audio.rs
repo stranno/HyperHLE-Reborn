@@ -10,6 +10,7 @@
 mod aifc_decoder;
 mod caf_decoder;
 mod ima4;
+mod gsm_wav;
 pub mod mic;
 pub mod music_bypass;
 pub mod openal;
@@ -342,6 +343,14 @@ impl AudioFile {
             if let Ok(pcm) = aifc_decoder::decode_aifc_to_pcm(&bytes) {
                 return Ok(AudioFileInner::Symphonia(pcm));
             }
+        }
+
+        // GSM 6.10 in Microsoft WAV49 blocks (WAVE_FORMAT_GSM610).
+        // Our native decoder handles this format before Symphonia.
+        if let Ok(pcm) = gsm_wav::decode(&bytes) {
+            log!("Audio: decoded GSM 6.10 WAV: {} frames at {} Hz",
+                pcm.bytes.len() / 2, pcm.sample_rate);
+            return Ok(AudioFileInner::Symphonia(pcm));
         }
 
         // Attempt to decode WAV files with µ-law (WAVE_FORMAT_MULAW=7) or

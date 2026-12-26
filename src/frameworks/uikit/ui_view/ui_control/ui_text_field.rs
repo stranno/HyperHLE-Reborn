@@ -316,9 +316,12 @@ pub const CLASSES: ClassExports = objc_classes! {
         if crate::env_flag_cached!("TOUCHHLE_TRACE_TEXT_FIELD") {
             log!("TEXT-FIELD {:?} hitTest point={:?} hit={:?} enabled={}", this, point, hit, enabled);
         }
-        // Diagnostic compatibility option: permit input behind a disabled
-        // text field used as a display-only overlay. No change by default.
-        if !enabled && crate::env_flag_cached!("TOUCHHLE_PASSTHROUGH_DISABLED_TEXT_FIELDS") {
+        // Compatibility option: permit input behind a disabled text field
+        // used as a display-only overlay. No change by default.
+        if !enabled
+            && (env.options.passthrough_disabled_text_fields
+                || crate::env_flag_cached!("TOUCHHLE_PASSTHROUGH_DISABLED_TEXT_FIELDS"))
+        {
             return nil;
         }
     }

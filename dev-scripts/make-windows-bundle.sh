@@ -16,6 +16,7 @@ if [[ $# == 1 ]]; then
     cp -r ../HyperHLE_fonts HyperHLE_windows_bundle/
     cp -r ../HyperHLE_default_options.txt HyperHLE_windows_bundle/
     cp ../HyperHLE_default_wallpaper.png HyperHLE_windows_bundle/
+    cp ../vendor/libgsm/COPYRIGHT HyperHLE_windows_bundle/LICENSE.libgsm.txt
 else
     echo "Incorrect usage."
     exit 1

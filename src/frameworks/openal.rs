@@ -1036,30 +1036,34 @@ fn trace_source_spatial(context: &OpenAL<'_>, source: ALuint) {
     );
 }
 
-// Diagnostic A/B test only. Keep guest spatial settings unchanged unless
-// explicitly requested; this deliberately bypasses 3D attenuation and sets
-// the listener to unity gain for the source-play test.
-fn force_audio_2d(context: &OpenAL<'_>, source: ALuint) {
+// An opt-in compatibility path for titles whose OpenAL distance settings
+// otherwise silence their effects. Keep guest volume controls intact; the
+// old environment-only A/B test still forces unity listener gain and min gain.
+fn force_audio_2d(context: &OpenAL<'_>, source: ALuint, diagnostic: bool) {
     unsafe {
-        context.Listenerf(al::AL_GAIN, 1.0);
+        if diagnostic {
+            context.Listenerf(al::AL_GAIN, 1.0);
+            context.Sourcef(source, AL_MIN_GAIN_DIAG, 0.0);
+        }
         context.DistanceModel(0); // AL_NONE
         context.Sourcei(source, AL_SOURCE_RELATIVE_DIAG, 1);
         context.Source3f(source, AL_POSITION_DIAG, 0.0, 0.0, 0.0);
         context.Source3f(source, AL_VELOCITY_DIAG, 0.0, 0.0, 0.0);
         context.Source3f(source, AL_DIRECTION_DIAG, 0.0, 0.0, 0.0);
         context.Sourcef(source, AL_ROLLOFF_FACTOR_DIAG, 0.0);
-        context.Sourcef(source, AL_MIN_GAIN_DIAG, 0.0);
     }
-    log_once!("AUDIO-DIAG bypassing spatial attenuation (requested by environment)");
+    log_once!("OpenAL compatibility: non-spatial playback (diagnostic={})", diagnostic);
 }
 
 fn alSourcePlay(env: &mut Environment, source: ALuint) {
+    let diagnostic = crate::env_flag_cached!("TOUCHHLE_AUDIO_FORCE_2D");
+    let non_spatial = env.options.legacy_2d_audio || diagnostic;
     try_get_context!(env, context);
     if trace_openal_enabled() {
         trace_source_spatial(&context, source);
     }
-    if crate::env_flag_cached!("TOUCHHLE_AUDIO_FORCE_2D") {
-        force_audio_2d(&context, source);
+    if non_spatial {
+        force_audio_2d(&context, source, diagnostic);
     }
     unsafe { context.SourcePlay(source) };
     log_once!("Guest OpenAL: first alSourcePlay(source={})", source);
@@ -1124,9 +1128,16 @@ fn alSourceRewind(env: &mut Environment, source: ALuint) {
 }
 
 fn alSourcePlayv(env: &mut Environment, nsources: ALsizei, sources: ConstPtr<ALuint>) {
+    let diagnostic = crate::env_flag_cached!("TOUCHHLE_AUDIO_FORCE_2D");
+    let non_spatial = env.options.legacy_2d_audio || diagnostic;
     let nsources_usize: GuestUSize = nsources.try_into().unwrap();
     let sources = env.mem.ptr_at(sources, nsources_usize);
     try_get_context!(env, context);
+    if non_spatial {
+        for i in 0..nsources_usize {
+            force_audio_2d(&context, unsafe { *sources.add(i as usize) }, diagnostic);
+        }
+    }
     unsafe { context.SourcePlayv(nsources, sources) };
 }
 fn alSourcePausev(env: &mut Environment, nsources: ALsizei, sources: ConstPtr<ALuint>) {

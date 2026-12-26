@@ -338,6 +338,17 @@ Debugging options:
         file will get truncated (deleted) if it already exists!
 
 Other options:
+    --legacy-2d-audio / --no-legacy-2d-audio
+        Bypass OpenAL spatial attenuation at playback, preserving guest volume.
+        Intended for older apps whose distance model makes all effects silent.
+
+    --legacy-fullscreen-nib / --no-legacy-fullscreen-nib
+        Expand matching legacy 320x460 fullscreen NIB views to 320x480 when
+        the guest hides the status bar.
+
+    --passthrough-disabled-text-fields / --no-passthrough-disabled-text-fields
+        Let touch events pass through disabled display-only text fields.
+
     --audio-unit-render-thread / --no-audio-unit-render-thread
         Drive Audio Unit render callbacks on a guest audio thread so they keep
         running while the main event loop is blocked. Enabled for Minecraft:

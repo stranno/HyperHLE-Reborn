@@ -309,6 +309,10 @@ pub struct Options {
     /// needs to dispatch touches. Off by default so apps that worked without it
     /// keep working; enable per app in the options file.
     pub ios_es2_direct_present: bool,
+    /// Compatibility options for older fullscreen UIKit NIBs and OpenAL apps.
+    pub legacy_fullscreen_nib: bool,
+    pub passthrough_disabled_text_fields: bool,
+    pub legacy_2d_audio: bool,
     pub scale_hack: NonZeroU32,
     /// `--ui-scale=N`: resolution multiplier for UIKit/Core Animation UI
     /// (app picker, in-game UIKit HUDs). Layer bitmaps and the compositor
@@ -584,6 +588,9 @@ impl Default for Options {
                 .is_some(),
             interface_oriented_screen: false,
             ios_es2_direct_present: false,
+            legacy_fullscreen_nib: false,
+            passthrough_disabled_text_fields: false,
+            legacy_2d_audio: false,
             scale_hack: NonZeroU32::new(1).unwrap(),
             ui_scale: NonZeroU32::new(2).unwrap(),
             analog_stick_tilt_controls: true,
@@ -996,6 +1003,18 @@ impl Options {
             self.mach_semaphore_spurious_wake_ms = (ms != 0).then_some(ms);
         } else if arg == "--prefer-gles2-context" {
             self.prefer_gles2_context = true;
+        } else if arg == "--legacy-fullscreen-nib" {
+            self.legacy_fullscreen_nib = true;
+        } else if arg == "--no-legacy-fullscreen-nib" {
+            self.legacy_fullscreen_nib = false;
+        } else if arg == "--passthrough-disabled-text-fields" {
+            self.passthrough_disabled_text_fields = true;
+        } else if arg == "--no-passthrough-disabled-text-fields" {
+            self.passthrough_disabled_text_fields = false;
+        } else if arg == "--legacy-2d-audio" {
+            self.legacy_2d_audio = true;
+        } else if arg == "--no-legacy-2d-audio" {
+            self.legacy_2d_audio = false;
         } else if arg == "--audio-unit-render-thread" {
             self.audio_unit_render_thread = Some(true);
         } else if arg == "--no-audio-unit-render-thread" {

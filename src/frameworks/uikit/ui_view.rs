@@ -1145,7 +1145,8 @@ pub const CLASSES: ClassExports = objc_classes! {
     // status-bar inset even though the app requests a hidden status bar.
     // Keep portrait UIKit coordinates; the existing compositor handles
     // interface rotation. Apply before a CAEAGLLayer allocates its buffer.
-    if crate::env_flag_cached!("TOUCHHLE_EXPAND_LEGACY_FULLSCREEN_NIB")
+    if (env.options.legacy_fullscreen_nib
+        || crate::env_flag_cached!("TOUCHHLE_EXPAND_LEGACY_FULLSCREEN_NIB"))
         && (has_bounds || has_frame)
         && env.framework_state.uikit.ui_application.status_bar_hidden
     {

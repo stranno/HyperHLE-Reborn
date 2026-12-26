@@ -1,4 +1,4 @@
-name: Objective-C lifetime diagnostic (Windows)
+name: Legacy compatibility (Windows + Android)
 
 on:
   workflow_dispatch:
@@ -11,8 +11,9 @@ permissions:
 
 jobs:
   build:
+    name: Windows x64
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
@@ -54,3 +55,99 @@ jobs:
           name: HyperHLE-Windows-objc-lifetime
           path: HyperHLE_windows_bundle/
           if-no-files-found: error
+
+  build-android:
+    name: Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      HYPERHLE_ANDROID_ABIS: arm64-v8a
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: legacy-android-arm64
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --version 3.5.4 --locked
+      - name: Test GSM WAV decoder on host
+        run: bash dev-scripts/test-gsm-wav.sh
+      - uses: actions/cache@v4
+        id: boost
+        with:
+          path: vendor/boost
+          key: boost-1-81-0-linux
+      - name: Install Boost
+        if: steps.boost.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 5 --retry-all-errors --retry-delay 5 -o boost_1_81_0.7z https://archives.boost.io/release/1.81.0/source/boost_1_81_0.7z
+          7z x boost_1_81_0.7z -ovendor
+          mv vendor/boost_1_81_0 vendor/boost
+      - name: Setup CMake
+        uses: lukka/get-cmake@latest
+        with:
+          cmakeVersion: "3.31.6"
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install pinned Android SDK and NDK
+        run: |
+          set -euo pipefail
+          sdkmanager --install "platforms;android-35" "build-tools;35.0.0" "ndk;25.2.9519653"
+          printf 'ANDROID_NDK_ROOT=%s/ndk/25.2.9519653\n' "$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          printf 'CMAKE=%s\n' "$(command -v cmake)" >> "$GITHUB_ENV"
+          printf 'sdk.dir=%s\n' "$ANDROID_SDK_ROOT" > android/local.properties
+      - uses: actions/cache@v4
+        id: gradle
+        with:
+          path: gradle
+          key: gradle-8.11.1
+      - name: Install Gradle
+        if: steps.gradle.outputs.cache-hit != 'true'
+        run: |
+          curl -fL --retry 5 --retry-all-errors --retry-delay 5 -o gradle-8.11.1-bin.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          mkdir -p gradle
+          unzip -q gradle-8.11.1-bin.zip -d gradle
+      - name: Build ARM64 APK
+        working-directory: android
+        env:
+          HYPERHLE_KEYSTORE_B64: ${{ secrets.HYPERHLE_KEYSTORE_B64 }}
+          HYPERHLE_KEYSTORE_PASSWORD: ${{ secrets.HYPERHLE_KEYSTORE_PASSWORD }}
+          HYPERHLE_KEY_ALIAS: ${{ secrets.HYPERHLE_KEY_ALIAS }}
+        run: |
+          set -o pipefail
+          ../gradle/gradle-8.11.1/bin/gradle assembleRelease --no-daemon 2>&1 | tee ../android-build.log
+          cp app/build/outputs/apk/release/HyperHLE-Reborn-release.apk ../HyperHLE-Reborn-arm64.apk
+      - name: Verify APK contents and signature
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          from zipfile import ZipFile
+          with ZipFile("HyperHLE-Reborn-arm64.apk") as apk:
+              for path in ("lib/arm64-v8a/libtouchHLE.so", "lib/arm64-v8a/libSDL2.so",
+                           "lib/arm64-v8a/libc++_shared.so", "assets/LICENSE.libgsm.txt"):
+                  assert path in apk.namelist(), path
+              assert b"com.nny.snowcraftgame:" in apk.read("assets/HyperHLE_default_options.txt")
+          PYTHON
+          "$ANDROID_SDK_ROOT/build-tools/35.0.0/apksigner" verify HyperHLE-Reborn-arm64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HyperHLE-Android-arm64
+          path: HyperHLE-Reborn-arm64.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: HyperHLE-Android-build-log
+          path: android-build.log
+          if-no-files-found: warn
