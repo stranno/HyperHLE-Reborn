@@ -277,9 +277,16 @@ pub fn sort_with_descriptors(
         return;
     }
 
-    // Collect into a Rust vec, sort, write back.
+    // Hold one temporary ownership reference per entry throughout the sort.
+    // Replacing an array element retains the incoming object and releases the
+    // old one. Without these references, a permutation can deallocate an
+    // object before its new index is written (especially for cycles/duplicates).
     let mut items: Vec<crate::objc::id> = (0..count)
-        .map(|i| msg![env; objects objectAtIndex:i])
+        .map(|i| {
+            let item: id = msg![env; objects objectAtIndex:i];
+            retain(env, item);
+            item
+        })
         .collect();
 
     // Insertion sort — stable and avoids complex borrow patterns.
@@ -309,5 +316,10 @@ pub fn sort_with_descriptors(
 
     for (i, val) in items.iter().enumerate() {
         () = msg![env; objects replaceObjectAtIndex:(i as u32) withObject:(*val)];
+    }
+
+    // Only drop the temporary references after every replacement is complete.
+    for item in items {
+        release(env, item);
     }
 }
