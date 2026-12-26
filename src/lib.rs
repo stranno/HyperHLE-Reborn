@@ -55,6 +55,7 @@ mod paths;
 mod perf_hints;
 mod property_list;
 mod runtime_profile;
+mod frame_timing;
 mod stack;
 mod guest_clock;
 mod trainer;
@@ -704,9 +705,10 @@ fn run_session<T: Iterator<Item = String>>(
     crate::frameworks::opengles::set_legacy_gles_buffers(options.legacy_gles_buffers);
     let _profile_session = crate::runtime_profile::begin_session(options.profile_runtime);
     if crate::runtime_profile::enabled() {
-        log!("RUNTIME-PROFILE config app={} fps_limit={:?} present_mode={:?} vsync={:?} ui_scale={} scale_hack={}",
+        log!("RUNTIME-PROFILE config app={} fps_limit={:?} present_mode={:?} vsync={:?} ui_scale={} scale_hack={} runloop_respect_timeout={} coalesce_eagl_composition={}",
             app_id, options.fps_limit, options.present_mode, options.vsync,
-            options.ui_scale, options.scale_hack);
+            options.ui_scale, options.scale_hack, options.runloop_respect_timeout,
+            options.coalesce_eagl_composition);
     }
 
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

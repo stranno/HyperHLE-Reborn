@@ -76,12 +76,71 @@ impl FrameTracker {
     }
 }
 
+#[derive(Default)]
+struct TimingWindow {
+    cf_calls: u64,
+    cf_zero: u64,
+    cf_short: u64,
+    cf_waits: u64,
+    cf_capped_waits: u64,
+    cf_requested_wait: Duration,
+    cf_actual_requested_wait: Duration,
+    fast_timer_fires: u64,
+    fast_timer_late: u64,
+    fast_timer_missed: u64,
+    fast_timer_max_late: Duration,
+    coalesced_frames: u64,
+}
+
+impl TimingWindow {
+    fn record_cf_call(&mut self, seconds: f64) {
+        self.cf_calls += 1;
+        if seconds <= 0.0 {
+            self.cf_zero += 1;
+        } else if seconds <= 0.016667 {
+            self.cf_short += 1;
+        }
+    }
+
+    fn record_cf_wait(&mut self, ordinary: Duration, actual: Duration) {
+        self.cf_waits += 1;
+        self.cf_capped_waits += (actual < ordinary) as u64;
+        self.cf_requested_wait += ordinary;
+        self.cf_actual_requested_wait += actual;
+    }
+
+    fn record_repeating_timer(&mut self, interval: Duration, overdue: Duration) {
+        // Count only short periodic main-thread timers. Longer housekeeping
+        // timers do not explain display cadence.
+        if interval.is_zero() || interval > Duration::from_millis(50) {
+            return;
+        }
+        self.fast_timer_fires += 1;
+        self.fast_timer_late += (overdue > Duration::from_millis(2)) as u64;
+        self.fast_timer_missed += (overdue >= interval) as u64;
+        self.fast_timer_max_late = self.fast_timer_max_late.max(overdue);
+    }
+
+    fn log(&self) {
+        log!(
+            "RUNTIME-PROFILE timing cf_calls={} cf_zero={} cf_short={} cf_waits={} cf_capped={} cf_requested_ms={:.3} cf_actual_request_ms={:.3} cf_saved_request_ms={:.3} fast_timer_fires={} fast_timer_late_2ms={} fast_timer_missed={} fast_timer_max_late_ms={:.3} coalesced_frames={}",
+            self.cf_calls, self.cf_zero, self.cf_short, self.cf_waits,
+            self.cf_capped_waits, ms(self.cf_requested_wait),
+            ms(self.cf_actual_requested_wait),
+            ms(self.cf_requested_wait.saturating_sub(self.cf_actual_requested_wait)),
+            self.fast_timer_fires, self.fast_timer_late, self.fast_timer_missed,
+            ms(self.fast_timer_max_late), self.coalesced_frames,
+        );
+    }
+}
+
 struct Profile {
     stacks: HashMap<usize, Vec<&'static str>>,
     current: usize,
     counters: HashMap<&'static str, Counter>,
     guest_frames: FrameTracker,
     host_frames: FrameTracker,
+    timing: TimingWindow,
     last: Instant,
     reported: Instant,
 }
@@ -94,6 +153,7 @@ impl Profile {
             counters: HashMap::new(),
             guest_frames: FrameTracker::default(),
             host_frames: FrameTracker::default(),
+            timing: TimingWindow::default(),
             last: now,
             reported: now,
         }
@@ -135,6 +195,7 @@ impl Profile {
             counters: self.counters.drain().collect(),
             guest: std::mem::take(&mut self.guest_frames.window),
             host: std::mem::take(&mut self.host_frames.window),
+            timing: std::mem::take(&mut self.timing),
         })
     }
 }
@@ -192,6 +253,7 @@ struct Snapshot {
     counters: Vec<(&'static str, Counter)>,
     guest: FrameWindow,
     host: FrameWindow,
+    timing: TimingWindow,
 }
 
 fn ms(duration: Duration) -> f64 {
@@ -211,6 +273,7 @@ impl Snapshot {
         log!("RUNTIME-PROFILE interval_ms={:.3} times_ms {}", ms(self.interval), fields);
         self.guest.log("guest_submit", self.interval);
         self.host.log("host_swap", self.interval);
+        self.timing.log();
 
         let top_hle = self.counters.iter()
             .filter(|(name, _)| matches!(group(name), Group::GlHle | Group::OtherHle))
@@ -331,6 +394,30 @@ pub(crate) fn note_host_swap() {
     }
 }
 
+pub(crate) fn note_cf_runloop_call(seconds: f64) {
+    if enabled() {
+        with_profile(|profile, _| profile.timing.record_cf_call(seconds));
+    }
+}
+
+pub(crate) fn note_cf_runloop_wait(ordinary: Duration, actual: Duration) {
+    if enabled() {
+        with_profile(|profile, _| profile.timing.record_cf_wait(ordinary, actual));
+    }
+}
+
+pub(crate) fn note_repeating_timer(interval: Duration, overdue: Duration) {
+    if enabled() {
+        with_profile(|profile, _| profile.timing.record_repeating_timer(interval, overdue));
+    }
+}
+
+pub(crate) fn note_composition_coalesced() {
+    if enabled() {
+        with_profile(|profile, _| profile.timing.coalesced_frames += 1);
+    }
+}
+
 fn report_impl(final_report: bool) {
     if !enabled() {
         return;
@@ -441,6 +528,29 @@ mod tests {
         assert!(PROFILE.with(|p| p.borrow().is_none()));
         let _session = begin_session(true);
         assert_eq!(with_profile(|p, _| p.guest_frames.window.frames), 0);
+    }
+
+    #[test]
+    fn timing_counters_distinguish_polls_capped_waits_and_late_timers() {
+        let now = Instant::now();
+        let mut profile = Profile::new(now);
+        let t = &mut profile.timing;
+        t.record_cf_call(0.0);
+        t.record_cf_call(0.001);
+        t.record_cf_call(0.2);
+        t.record_cf_wait(Duration::from_millis(16), Duration::ZERO);
+        t.record_cf_wait(Duration::from_millis(3), Duration::from_millis(3));
+        t.record_repeating_timer(Duration::from_millis(16), Duration::from_millis(1));
+        t.record_repeating_timer(Duration::from_millis(16), Duration::from_millis(18));
+        t.record_repeating_timer(Duration::from_secs(1), Duration::from_millis(100));
+        assert_eq!((t.cf_calls, t.cf_zero, t.cf_short), (3, 1, 1));
+        assert_eq!((t.cf_waits, t.cf_capped_waits), (2, 1));
+        assert_eq!(t.cf_requested_wait - t.cf_actual_requested_wait, Duration::from_millis(16));
+        assert_eq!((t.fast_timer_fires, t.fast_timer_late, t.fast_timer_missed), (2, 1, 1));
+        assert_eq!(t.fast_timer_max_late, Duration::from_millis(18));
+        let snapshot = profile.take_report(now + REPORT_INTERVAL, false).unwrap();
+        assert_eq!(snapshot.timing.cf_calls, 3);
+        assert_eq!(profile.timing.cf_calls, 0);
     }
 
     #[test]

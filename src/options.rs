@@ -342,6 +342,10 @@ pub struct Options {
     pub debug_log: bool,
     /// Collect exclusive host wall-time and frame cadence for this launch.
     pub profile_runtime: bool,
+    /// CFRunLoopRunInMode must not sleep past the requested timeout.
+    pub runloop_respect_timeout: bool,
+    /// Avoid periodic composition immediately before/after an EAGL frame.
+    pub coalesce_eagl_composition: bool,
     pub log_filter: crate::log::LogFilter,
     /// Use Linux ARM numbering for dynamically resolved libSystem syscall().
     pub linux_arm_syscalls: bool,
@@ -612,6 +616,8 @@ impl Default for Options {
             dladdr: true,
             debug_log: false,
             profile_runtime: false,
+            runloop_respect_timeout: false,
+            coalesce_eagl_composition: false,
             log_filter: crate::log::LogFilter::Default,
             linux_arm_syscalls: false,
             affinity: None,
@@ -902,6 +908,14 @@ impl Options {
             self.profile_runtime = true;
         } else if arg == "--no-profile-runtime" {
             self.profile_runtime = false;
+        } else if arg == "--runloop-respect-timeout" {
+            self.runloop_respect_timeout = true;
+        } else if arg == "--no-runloop-respect-timeout" {
+            self.runloop_respect_timeout = false;
+        } else if arg == "--coalesce-eagl-composition" {
+            self.coalesce_eagl_composition = true;
+        } else if arg == "--no-coalesce-eagl-composition" {
+            self.coalesce_eagl_composition = false;
         } else if let Some(value) = arg.strip_prefix("--log-filter=") {
             self.log_filter = crate::log::LogFilter::from_name(value)
                 .ok_or_else(|| format!("Unknown log filter: {value}"))?;
@@ -1229,6 +1243,21 @@ mod option_parsing_tests {
         assert!(options.profile_runtime);
         assert!(options.parse_argument("--no-profile-runtime").unwrap());
         assert!(!options.profile_runtime);
+    }
+
+    #[test]
+    fn frame_timing_optimizations_are_opt_in_and_reversible() {
+        let mut options = Options::default();
+        assert!(!options.runloop_respect_timeout);
+        assert!(!options.coalesce_eagl_composition);
+        assert!(options.parse_argument("--runloop-respect-timeout").unwrap());
+        assert!(options.parse_argument("--coalesce-eagl-composition").unwrap());
+        assert!(options.runloop_respect_timeout);
+        assert!(options.coalesce_eagl_composition);
+        assert!(options.parse_argument("--no-runloop-respect-timeout").unwrap());
+        assert!(options.parse_argument("--no-coalesce-eagl-composition").unwrap());
+        assert!(!options.runloop_respect_timeout);
+        assert!(!options.coalesce_eagl_composition);
     }
 
     #[test]

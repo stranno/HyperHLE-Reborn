@@ -411,6 +411,9 @@ pub(super) fn handle_timer(env: &mut Environment, timer: id) -> Option<Instant> 
     }
 
     let overdue_by = now.duration_since(due_by);
+    if env.current_thread == 0 && repeats {
+        crate::runtime_profile::note_repeating_timer(rust_interval, overdue_by);
+    }
     retain(env, timer);
 
     if repeats {

@@ -453,6 +453,29 @@ pub(crate) fn run_activation(
     unix_time_limit: Option<f64>,
     return_after_source: bool,
 ) -> RunResult {
+    run_activation_with_kind(env, run_loop, single_iteration, unix_time_limit, return_after_source, false)
+}
+
+/// CFRunLoopRunInMode is the only caller that interprets an absent deadline
+/// as a non-blocking poll. Preserve NSRunLoop/picker single-iteration waits.
+pub(crate) fn run_cf_activation(
+    env: &mut Environment,
+    run_loop: id,
+    single_iteration: bool,
+    unix_time_limit: Option<f64>,
+    return_after_source: bool,
+) -> RunResult {
+    run_activation_with_kind(env, run_loop, single_iteration, unix_time_limit, return_after_source, true)
+}
+
+fn run_activation_with_kind(
+    env: &mut Environment,
+    run_loop: id,
+    single_iteration: bool,
+    unix_time_limit: Option<f64>,
+    return_after_source: bool,
+    is_cf_activation: bool,
+) -> RunResult {
     env.objc
         .borrow_mut::<NSRunLoopHostObject>(run_loop)
         .activations
@@ -526,8 +549,10 @@ pub(crate) fn run_activation(
             // active video already disables the fullscreen EAGL fast path;
             // it must still respect the compositor's 60 Hz deadline.
             media_player::handle_players(env);
-            let next_due = core_animation::recomposite_if_necessary(env, false);
-            limit_sleep_time(&mut sleep_until, next_due);
+            if !env.options.coalesce_eagl_composition {
+                let next_due = core_animation::recomposite_if_necessary(env, false);
+                limit_sleep_time(&mut sleep_until, next_due);
+            }
         }
 
         assert!(timers_tmp.is_empty());
@@ -544,6 +569,17 @@ pub(crate) fn run_activation(
             let host_due = next_due.map(|due| env.guest_clock.host_deadline(due));
             limit_sleep_time(&mut sleep_until, host_due);
             release(env, timer);
+        }
+
+        // A timer can present an EAGL frame itself. Give it the chance to do
+        // so before composing a potentially stale copy of the previous frame.
+        // The forced EAGL draw refreshes the periodic compositor deadline.
+        if is_main_run_loop
+            && env.options.coalesce_eagl_composition
+            && !env.is_guest_termination_requested()
+        {
+            let next_due = core_animation::recomposite_if_necessary(env, false);
+            limit_sleep_time(&mut sleep_until, next_due);
         }
 
         // TODO: We currently don't properly handle if an audio queue or audio
@@ -612,7 +648,27 @@ pub(crate) fn run_activation(
         // or until the next scheduled event, whichever is sooner. iPhone OS
         // apps can't do more than 60fps so this should be fine.
         let limit = Duration::from_millis(1000 / 60);
-        env.sleep(sleep_until.map_or(limit, |i| i.duration_since(Instant::now()).min(limit)));
+        let ordinary_wait = sleep_until.map_or(limit, |i| i.saturating_duration_since(Instant::now()).min(limit));
+        let wait = if is_cf_activation && env.options.runloop_respect_timeout {
+            let remaining_guest_seconds = unix_time_limit.map(|deadline| {
+                let now = env.guest_clock.system_time()
+                    .duration_since(UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+                deadline - now
+            });
+            crate::frame_timing::bounded_cf_wait(
+                ordinary_wait,
+                remaining_guest_seconds,
+                env.guest_clock.speed().multiplier(),
+            )
+        } else {
+            ordinary_wait
+        };
+        if is_main_run_loop && is_cf_activation {
+            crate::runtime_profile::note_cf_runloop_wait(ordinary_wait, wait);
+        }
+        // Even a zero-duration poll cooperatively yields to other guest
+        // threads, without imposing the old artificial 16 ms sleep.
+        env.sleep(wait);
         // Flush the opt-in runtime profile from the run loop as well as from
         // presentRenderbuffer::. An app that is stuck between two frames (or
         // that draws without presenting) is exactly the case the profile is

@@ -1000,8 +1000,21 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
     // A readback/composition can exceed one display interval. Schedule
     // against completion so NSRunLoop does not immediately redraw the same
     // frame and starve the next guest timer or input event.
+    let coalesce = force && env.options.coalesce_eagl_composition;
     let state = &mut env.framework_state.core_animation.composition;
-    let next = composition_deadline(state.recomposite_next, Instant::now());
+    let finished = Instant::now();
+    let mut next = composition_deadline(state.recomposite_next, finished);
+    // The usual phase-aligned deadline can be only a fraction of a
+    // millisecond after the forced EAGL composition. In that case the
+    // periodic run loop can present the same frame again. Wait at least one
+    // refresh after completion; the next forced EAGL frame is never delayed.
+    if coalesce {
+        let deferred = crate::frame_timing::coalesced_deadline(next, finished, COMPOSITION_INTERVAL);
+        if deferred > next {
+            crate::runtime_profile::note_composition_coalesced();
+        }
+        next = deferred;
+    }
     state.recomposite_next = Some(next);
     Some(next)
 }

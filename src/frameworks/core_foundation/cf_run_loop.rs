@@ -271,7 +271,10 @@ fn CFRunLoopRunInMode(
         .objc
         .borrow_mut::<ns_run_loop::NSRunLoopHostObject>(current);
     let previous = host.current_mode.replace(mode);
-    let result = ns_run_loop::run_activation(
+    if env.current_thread == 0 {
+        crate::runtime_profile::note_cf_runloop_call(seconds);
+    }
+    let result = ns_run_loop::run_cf_activation(
         env,
         current,
         limit.is_none(),

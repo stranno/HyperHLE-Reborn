@@ -421,6 +421,18 @@ Other options:
         frame-time percentiles and the most expensive HLE symbols every
         three seconds. Intended for diagnostics, not normal performance runs.
 
+    --runloop-respect-timeout / --no-runloop-respect-timeout
+        Respect CFRunLoopRunInMode's timeout when computing the cooperative
+        host sleep. Zero-duration polls process ready work without adding a
+        full polling interval. The guest FPS limit remains unchanged.
+        Opt-in compatibility setting.
+
+    --coalesce-eagl-composition / --no-coalesce-eagl-composition
+        Process due timers before periodic Core Animation composition and
+        defer the periodic refresh for one interval after a forced frame.
+        Forced EAGL presentation, layer contents and input are unchanged.
+        Opt-in compatibility setting.
+
     --print-fps
     --no-print-fps
         Separately log FPS to the console once per second.
