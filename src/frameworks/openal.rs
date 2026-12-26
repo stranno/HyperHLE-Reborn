@@ -365,6 +365,9 @@ fn alcCreateContext(
         }
     };
 
+    if trace_openal_enabled() {
+        log!("AUDIO-CONTEXT create device={:?} attributes={:?}", device, clean_attrs);
+    }
     let state = State::get(env);
     // Per OpenAL spec, alcCreateContext with an invalid (e.g. NULL) device
     // must set ALC_INVALID_DEVICE and return NULL.
@@ -470,6 +473,9 @@ fn alcProcessContext(env: &mut Environment, context: MutPtr<GuestALCcontext>) {
         );
         return;
     };
+    if trace_openal_enabled() {
+        log!("AUDIO-CONTEXT process context={:?}", context);
+    }
     host_context.ProcessContext()
 }
 fn alcSuspendContext(env: &mut Environment, context: MutPtr<GuestALCcontext>) {
@@ -484,6 +490,9 @@ fn alcSuspendContext(env: &mut Environment, context: MutPtr<GuestALCcontext>) {
         );
         return;
     };
+    if trace_openal_enabled() {
+        log!("AUDIO-CONTEXT suspend context={:?}", context);
+    }
     host_context.SuspendContext()
 }
 
@@ -983,8 +992,75 @@ fn trace_openal_enabled() -> bool {
         || crate::env_flag_cached!("TOUCHHLE_TRACE_AUDIO")
 }
 
+// Core OpenAL 1.1 constants not yet exposed by the low-level wrapper.
+const AL_POSITION_DIAG: ALenum = 0x1004;
+const AL_VELOCITY_DIAG: ALenum = 0x1006;
+const AL_DIRECTION_DIAG: ALenum = 0x1005;
+const AL_ORIENTATION_DIAG: ALenum = 0x100F;
+const AL_SOURCE_RELATIVE_DIAG: ALenum = 0x0202;
+const AL_REFERENCE_DISTANCE_DIAG: ALenum = 0x1020;
+const AL_ROLLOFF_FACTOR_DIAG: ALenum = 0x1021;
+const AL_CONE_OUTER_GAIN_DIAG: ALenum = 0x1022;
+const AL_MAX_DISTANCE_DIAG: ALenum = 0x1023;
+const AL_SEC_OFFSET_DIAG: ALenum = 0x1024;
+const AL_MIN_GAIN_DIAG: ALenum = 0x100D;
+const AL_DISTANCE_MODEL_DIAG: ALenum = 0xD000;
+const AL_SIZE_DIAG: ALenum = 0x2004;
+
+fn trace_source_spatial(context: &OpenAL<'_>, source: ALuint) {
+    let (mut listener_gain, mut reference_distance, mut rolloff, mut max_distance, mut cone_gain) =
+        (0.0, 0.0, 0.0, 0.0, 0.0);
+    let mut relative = 0;
+    let mut listener_pos = [0.0; 3];
+    let mut listener_orientation = [0.0; 6];
+    let mut source_pos = [0.0; 3];
+    let mut direction = [0.0; 3];
+    let distance_model;
+    unsafe {
+        context.GetListenerf(al::AL_GAIN, &mut listener_gain);
+        context.GetListenerfv(AL_POSITION_DIAG, listener_pos.as_mut_ptr());
+        context.GetListenerfv(AL_ORIENTATION_DIAG, listener_orientation.as_mut_ptr());
+        context.GetSourcefv(source, AL_POSITION_DIAG, source_pos.as_mut_ptr());
+        context.GetSourcefv(source, AL_DIRECTION_DIAG, direction.as_mut_ptr());
+        context.GetSourcei(source, AL_SOURCE_RELATIVE_DIAG, &mut relative);
+        context.GetSourcef(source, AL_REFERENCE_DISTANCE_DIAG, &mut reference_distance);
+        context.GetSourcef(source, AL_ROLLOFF_FACTOR_DIAG, &mut rolloff);
+        context.GetSourcef(source, AL_MAX_DISTANCE_DIAG, &mut max_distance);
+        context.GetSourcef(source, AL_CONE_OUTER_GAIN_DIAG, &mut cone_gain);
+        distance_model = context.GetInteger(AL_DISTANCE_MODEL_DIAG);
+    }
+    log!(
+        "AUDIO-SPATIAL source={} source_pos={:?} direction={:?} relative={} listener_pos={:?} listener_orientation={:?} listener_gain={} distance_model={:#x} reference_distance={} rolloff={} max_distance={} cone_outer_gain={}",
+        source, source_pos, direction, relative, listener_pos, listener_orientation,
+        listener_gain, distance_model, reference_distance, rolloff, max_distance, cone_gain
+    );
+}
+
+// Diagnostic A/B test only. Keep guest spatial settings unchanged unless
+// explicitly requested; this deliberately bypasses 3D attenuation and sets
+// the listener to unity gain for the source-play test.
+fn force_audio_2d(context: &OpenAL<'_>, source: ALuint) {
+    unsafe {
+        context.Listenerf(al::AL_GAIN, 1.0);
+        context.DistanceModel(0); // AL_NONE
+        context.Sourcei(source, AL_SOURCE_RELATIVE_DIAG, 1);
+        context.Source3f(source, AL_POSITION_DIAG, 0.0, 0.0, 0.0);
+        context.Source3f(source, AL_VELOCITY_DIAG, 0.0, 0.0, 0.0);
+        context.Source3f(source, AL_DIRECTION_DIAG, 0.0, 0.0, 0.0);
+        context.Sourcef(source, AL_ROLLOFF_FACTOR_DIAG, 0.0);
+        context.Sourcef(source, AL_MIN_GAIN_DIAG, 0.0);
+    }
+    log_once!("AUDIO-DIAG bypassing spatial attenuation (requested by environment)");
+}
+
 fn alSourcePlay(env: &mut Environment, source: ALuint) {
     try_get_context!(env, context);
+    if trace_openal_enabled() {
+        trace_source_spatial(&context, source);
+    }
+    if crate::env_flag_cached!("TOUCHHLE_AUDIO_FORCE_2D") {
+        force_audio_2d(&context, source);
+    }
     unsafe { context.SourcePlay(source) };
     log_once!("Guest OpenAL: first alSourcePlay(source={})", source);
     // Streaming sources call SourcePlay every audio buffer refill, so the
@@ -998,6 +1074,8 @@ fn alSourcePlay(env: &mut Environment, source: ALuint) {
         let mut pitch: ALfloat = 0.0;
         let mut buffer: ALint = 0;
         let mut queued: ALint = 0;
+        let mut bytes: ALint = 0;
+        let mut offset: ALfloat = 0.0;
         unsafe {
             context.GetSourcei(source, al::AL_SOURCE_STATE, &mut state as *mut _);
             context.GetSourcef(source, al::AL_GAIN, &mut gain as *mut _);
@@ -1005,7 +1083,12 @@ fn alSourcePlay(env: &mut Environment, source: ALuint) {
             context.GetSourcef(source, al::AL_PITCH, &mut pitch as *mut _);
             context.GetSourcei(source, al::AL_BUFFER, &mut buffer as *mut _);
             context.GetSourcei(source, al::AL_BUFFERS_QUEUED, &mut queued as *mut _);
+            context.GetSourcef(source, AL_SEC_OFFSET_DIAG, &mut offset);
+            if buffer > 0 {
+                context.GetBufferi(buffer as ALuint, AL_SIZE_DIAG, &mut bytes);
+            }
         }
+        log!("AUDIO-PLAY source={} buffer={} host_bytes={} offset_seconds={}", source, buffer, bytes, offset);
         log!(
             "alSourcePlay(source={}) -> state=0x{:x}, gain={}, max_gain={}, pitch={}, buffer={}, queued={}",
             source,
@@ -1024,6 +1107,15 @@ fn alSourcePause(env: &mut Environment, source: ALuint) {
 }
 fn alSourceStop(env: &mut Environment, source: ALuint) {
     try_get_context!(env, context);
+    if trace_openal_enabled() {
+        let mut offset: ALfloat = 0.0;
+        let mut state: ALint = 0;
+        unsafe {
+            context.GetSourcef(source, AL_SEC_OFFSET_DIAG, &mut offset);
+            context.GetSourcei(source, al::AL_SOURCE_STATE, &mut state);
+        }
+        log!("AUDIO-STOP source={} state={:#x} offset_seconds={}", source, state, offset);
+    }
     unsafe { context.SourceStop(source) };
 }
 fn alSourceRewind(env: &mut Environment, source: ALuint) {
@@ -1173,6 +1265,49 @@ fn alDeleteBuffers(env: &mut Environment, n: ALsizei, buffers: ConstPtr<ALuint>)
     unsafe { context.DeleteBuffers(n, buffers) };
 }
 
+// Peak, RMS and DC of normalized core PCM samples. No data is retained.
+fn pcm_stats(format: ALenum, bytes: &[u8]) -> Option<(f64, f64, f64)> {
+    let mut peak = 0.0_f64;
+    let mut sum = 0.0_f64;
+    let mut squared = 0.0_f64;
+    let mut count = 0_usize;
+    let mut add = |sample: f64| {
+        peak = peak.max(sample.abs());
+        sum += sample;
+        squared += sample * sample;
+        count += 1;
+    };
+    match format {
+        al::AL_FORMAT_MONO8 | al::AL_FORMAT_STEREO8 => {
+            for &byte in bytes {
+                add((f64::from(byte) - 128.0) / 128.0);
+            }
+        }
+        al::AL_FORMAT_MONO16 | al::AL_FORMAT_STEREO16 => {
+            for sample in bytes.chunks_exact(2) {
+                add(f64::from(i16::from_ne_bytes([sample[0], sample[1]])) / 32768.0);
+            }
+        }
+        _ => return None,
+    }
+    (count != 0).then(|| (peak, (squared / count as f64).sqrt(), sum / count as f64))
+}
+
+#[cfg(test)]
+mod pcm_stats_tests {
+    use super::*;
+    #[test]
+    fn unsigned_8_bit_silence_has_zero_signal() {
+        assert_eq!(pcm_stats(al::AL_FORMAT_MONO8, &[128, 128]), Some((0.0, 0.0, 0.0)));
+    }
+    #[test]
+    fn signed_16_bit_peak_and_rms() {
+        let samples: Vec<u8> = [16384_i16, -16384_i16].into_iter()
+            .flat_map(i16::to_ne_bytes).collect();
+        assert_eq!(pcm_stats(al::AL_FORMAT_MONO16, &samples), Some((0.5, 0.5, 0.0)));
+    }
+}
+
 fn alBufferData(
     env: &mut Environment,
     buffer: ALuint,
@@ -1197,6 +1332,9 @@ fn alBufferData(
     } else {
         let data_slice = env.mem.bytes_at(data.cast(), size_usize);
         let nz = if trace {
+            if let Some((peak, rms, dc)) = pcm_stats(format, data_slice) {
+                log!("AUDIO-PCM buffer={} peak={:.8} rms={:.8} dc={:.8}", buffer, peak, rms, dc);
+            }
             data_slice.iter().filter(|&&b| b != 0).count()
         } else {
             0
