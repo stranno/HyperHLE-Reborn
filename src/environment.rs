@@ -4284,6 +4284,7 @@ impl Environment {
     /// decrementing semaphores, setting the thread to be unblocked, etc.).
     /// It is not required that the thread is switched to immediately.
     fn schedule_next_thread(&mut self) -> ThreadId {
+        let _profile = crate::runtime_profile::scope(self.current_thread, "scheduler.dispatch");
         // GDB can allow schedule_next_thread to be called twice in a row -
         // we make sure that this works by immediately fufilling conditions
         // (relocking mutexes, decrementing semaphores, etc.)!
@@ -4518,7 +4519,10 @@ impl Environment {
             if let Some(next_awakening) = next_awakening {
                 let duration = next_awakening.duration_since(Instant::now());
                 log_dbg!("All threads blocked/asleep, sleeping for {:?}.", duration);
-                std::thread::sleep(duration);
+                {
+                    let _profile = crate::runtime_profile::scope(self.current_thread, "host.idle");
+                    std::thread::sleep(duration);
+                }
                 // Try again, there should be some thread awake now (or
                 // there will be soon, since timing is approximate).
                 continue;
@@ -4539,7 +4543,10 @@ impl Environment {
                          Sleeping 10ms before retrying…",
                         count + 1
                     );
-                    std::thread::sleep(Duration::from_millis(10));
+                    {
+                        let _profile = crate::runtime_profile::scope(self.current_thread, "host.idle");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
                     continue;
                 }
                 DEADLOCK_GRACE_COUNT.store(0, std::sync::atomic::Ordering::Relaxed);

@@ -416,6 +416,11 @@ Other options:
         Choose the saved corner for the on-screen panel. F2 changes the corner
         for the current run only.
 
+    --profile-runtime / --no-profile-runtime
+        Log grouped exclusive host wall-time, guest submits, host swaps,
+        frame-time percentiles and the most expensive HLE symbols every
+        three seconds. Intended for diagnostics, not normal performance runs.
+
     --print-fps
     --no-print-fps
         Separately log FPS to the console once per second.

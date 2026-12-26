@@ -702,6 +702,12 @@ fn run_session<T: Iterator<Item = String>>(
     // the switch here. Re-applied on every launch because this process can
     // return to the picker and start another app with a different setting.
     crate::frameworks::opengles::set_legacy_gles_buffers(options.legacy_gles_buffers);
+    let _profile_session = crate::runtime_profile::begin_session(options.profile_runtime);
+    if crate::runtime_profile::enabled() {
+        log!("RUNTIME-PROFILE config app={} fps_limit={:?} present_mode={:?} vsync={:?} ui_scale={} scale_hack={}",
+            app_id, options.fps_limit, options.present_mode, options.vsync,
+            options.ui_scale, options.scale_hack);
+    }
 
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Environment::new(bundle, fs, options.clone(), app_args.unwrap_or_default())
@@ -731,6 +737,7 @@ fn run_session<T: Iterator<Item = String>>(
         }
     };
     let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| env.run()));
+    crate::runtime_profile::report_final();
     match run_result {
         Ok(termination) => Ok(termination),
         Err(payload) => {

@@ -424,4 +424,5 @@ local.gorebox.ios6: --linux-arm-syscalls
 
 # SnowCraft 1.1: legacy 320x480 fullscreen NIB and disabled score overlay.
 # OpenAL's linear distance model with the guest's high rolloff silences effects.
-com.nny.snowcraftgame: --device-family=iphone-3gs --legacy-fullscreen-nib --passthrough-disabled-text-fields --legacy-2d-audio
+# Temporary diagnostic-branch opt-in; disable with --no-profile-runtime.
+com.nny.snowcraftgame: --device-family=iphone-3gs --legacy-fullscreen-nib --passthrough-disabled-text-fields --legacy-2d-audio --profile-runtime

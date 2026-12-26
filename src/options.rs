@@ -340,6 +340,8 @@ pub struct Options {
     pub dladdr: bool,
     /// Enable all log_dbg! messages, including in release builds.
     pub debug_log: bool,
+    /// Collect exclusive host wall-time and frame cadence for this launch.
+    pub profile_runtime: bool,
     pub log_filter: crate::log::LogFilter,
     /// Use Linux ARM numbering for dynamically resolved libSystem syscall().
     pub linux_arm_syscalls: bool,
@@ -609,6 +611,7 @@ impl Default for Options {
             preserve_dyld_stubs: true,
             dladdr: true,
             debug_log: false,
+            profile_runtime: false,
             log_filter: crate::log::LogFilter::Default,
             linux_arm_syscalls: false,
             affinity: None,
@@ -895,6 +898,10 @@ impl Options {
             self.debug_log = true;
         } else if arg == "--no-debug-log" {
             self.debug_log = false;
+        } else if arg == "--profile-runtime" {
+            self.profile_runtime = true;
+        } else if arg == "--no-profile-runtime" {
+            self.profile_runtime = false;
         } else if let Some(value) = arg.strip_prefix("--log-filter=") {
             self.log_filter = crate::log::LogFilter::from_name(value)
                 .ok_or_else(|| format!("Unknown log filter: {value}"))?;
@@ -1212,6 +1219,16 @@ mod option_parsing_tests {
         assert!(options.debug_log);
         assert!(options.parse_argument("--no-debug-log").unwrap());
         assert!(!options.debug_log);
+    }
+
+    #[test]
+    fn runtime_profiling_is_opt_in_and_can_be_disabled() {
+        let mut options = Options::default();
+        assert!(!options.profile_runtime);
+        assert!(options.parse_argument("--profile-runtime").unwrap());
+        assert!(options.profile_runtime);
+        assert!(options.parse_argument("--no-profile-runtime").unwrap());
+        assert!(!options.profile_runtime);
     }
 
     #[test]

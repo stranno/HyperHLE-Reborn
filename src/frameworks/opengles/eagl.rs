@@ -1415,6 +1415,7 @@ pub const CLASSES: ClassExports = objc_classes! {
 }
 
 - (bool)presentRenderbuffer:(NSUInteger)target {
+    let _present_profile = crate::runtime_profile::scope(env.current_thread, "eagl.submit");
     // Some games (e.g. Angry Birds 1.0) run their main loop without going
     // through the NSRunLoop, so handle_events() in the run loop never fires.
     // Poll and dispatch pending input events here, at the natural per-frame
@@ -1427,6 +1428,7 @@ pub const CLASSES: ClassExports = objc_classes! {
     // further down. There's nothing to poll without a window anyway, so
     // just skip this step when headless.
     if env.current_thread == 0 && env.window.is_some() {
+        let _profile = crate::runtime_profile::scope(env.current_thread, "eagl.input");
         env.on_parent_stack_in_coroutine(|window, options| {
             window.poll_for_events(options);
         });
@@ -1487,6 +1489,9 @@ pub const CLASSES: ClassExports = objc_classes! {
         );
         return false;
     }
+
+    // Count guest submissions separately from actual SDL window swaps.
+    crate::runtime_profile::note_guest_submit();
 
     // The presented frame should be displayed ASAP, but the next one must be
     // delayed, so this needs to be checked before returning.
@@ -1865,9 +1870,8 @@ pub const CLASSES: ClassExports = objc_classes! {
     crate::runtime_profile::report();
 
     if let Some(frame_due) = frame_due {
-        let _profile = crate::runtime_profile::scope(env.current_thread, "eagl.frame-sync");
         pace_frame(env, frame_due);
-        }
+    }
 
     true
 }
@@ -2582,6 +2586,7 @@ unsafe fn bound_color_renderbuffer(
 ///
 /// The provided context must be current.
 unsafe fn read_renderbuffer(gles: &mut dyn GLES, renderbuffer: GLuint, mut pixel_buffer: Vec<u8>) -> (Vec<u8>, u32, u32) {
+    let _profile = crate::runtime_profile::scope_current("gfx.readback");
     let (width, height) = get_renderbuffer_size(gles, renderbuffer);
     let width_u32: u32 = width.try_into().unwrap();
     let height_u32: u32 = height.try_into().unwrap();
@@ -2603,7 +2608,10 @@ unsafe fn read_renderbuffer(gles: &mut dyn GLES, renderbuffer: GLuint, mut pixel
         && framebuffer_status == gles11::FRAMEBUFFER_COMPLETE_OES;
     // Resolve tile-local color while the guest's read target is still bound.
     // The fallback only reattaches the completed image before reading it.
-    gles.Finish();
+    {
+        let _profile = crate::runtime_profile::scope_current("gfx.readback-finish");
+        gles.Finish();
+    }
     let mut src_framebuffer: GLuint = 0;
     if !use_bound_framebuffer {
         gles.GenFramebuffersOES(1, &mut src_framebuffer);
@@ -2627,15 +2635,18 @@ unsafe fn read_renderbuffer(gles: &mut dyn GLES, renderbuffer: GLuint, mut pixel
     pixel_buffer.clear();
     pixel_buffer.resize(size, 0);
     let before = Instant::now();
-    gles.ReadPixels(
-        0,
-        0,
-        width,
-        height,
-        gles11::RGBA,
-        gles11::UNSIGNED_BYTE,
-        pixel_buffer.as_mut_ptr() as *mut _,
-    );
+    {
+        let _profile = crate::runtime_profile::scope_current("gfx.readback-pixels");
+        gles.ReadPixels(
+            0,
+            0,
+            width,
+            height,
+            gles11::RGBA,
+            gles11::UNSIGNED_BYTE,
+            pixel_buffer.as_mut_ptr() as *mut _,
+        );
+    }
     log_dbg!(
         "glReadPixels(0, 0, {}, {}, …) took {:?}",
         width,
@@ -3741,10 +3752,7 @@ unsafe fn present_renderbuffer(
             context_token,
         );
         std::mem::drop(gles_boxed);
-        {
-            let _profile = crate::runtime_profile::scope(env.current_thread, "eagl.swap");
-            env.window.as_mut().unwrap().swap_window();
-        }
+        env.window.as_mut().unwrap().swap_window();
         return;
     }
     if gles.is_translator() {

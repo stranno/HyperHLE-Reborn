@@ -396,6 +396,7 @@ pub fn recomposite_if_necessary(env: &mut Environment, force: bool) -> Option<In
         }
     }
 
+    let _profile = crate::runtime_profile::scope(env.current_thread, "gfx.composition");
     let mut animation_state = animation::State::default();
     let window_count = env.framework_state.uikit.ui_view.ui_window.windows.len();
     let mut has_visible_window = false;

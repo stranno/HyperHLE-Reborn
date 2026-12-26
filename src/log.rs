@@ -55,7 +55,9 @@ impl LogFilter {
     }
 
     fn accepts(self, message: &str) -> bool {
-        if self == Self::Default {
+        // Explicit runtime profiling should remain visible in the exported log
+        // even when an unrelated diagnostic log filter is selected.
+        if self == Self::Default || message.contains("RUNTIME-PROFILE") {
             return true;
         }
         let line = message.to_ascii_lowercase();

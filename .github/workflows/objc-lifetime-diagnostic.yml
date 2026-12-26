@@ -80,6 +80,8 @@ jobs:
         run: cargo install cargo-ndk --version 3.5.4 --locked
       - name: Test GSM WAV decoder on host
         run: bash dev-scripts/test-gsm-wav.sh
+      - name: Test runtime profiler on host
+        run: bash dev-scripts/test-runtime-profile.sh
       - uses: actions/cache@v4
         id: boost
         with:

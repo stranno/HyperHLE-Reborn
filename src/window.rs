@@ -2065,6 +2065,7 @@ impl Window {
         if now.duration_since(self.last_polled) < Duration::from_secs_f64(1.0 / 120.0) {
             return;
         }
+        let _profile = crate::runtime_profile::scope_current("gfx.input-poll");
         self.last_poll_dt = now.duration_since(self.last_polled).as_secs_f32();
         self.last_polled = now;
 
@@ -3498,7 +3499,11 @@ impl Window {
     /// Swap front-buffer and back-buffer so the result of OpenGL rendering is
     /// presented.
     pub fn swap_window(&mut self) {
-        self.window.gl_swap_window();
+        {
+            let _profile = crate::runtime_profile::scope_current("gfx.swap");
+            self.window.gl_swap_window();
+        }
+        crate::runtime_profile::note_host_swap();
         crate::gles::present::note_window_swap();
         self.perf_hints.frame_presented();
         crate::gles::perf_overlay::record_host_present();
@@ -3508,6 +3513,7 @@ impl Window {
             let title = format!("{} - {}", base_window_title(), summary);
             let _ = self.window.set_title(&title);
         }
+        crate::runtime_profile::report();
     }
 
     /// Consider the emulated device to be rotated to a particular orientation.
